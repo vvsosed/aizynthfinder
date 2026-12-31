@@ -37,6 +37,13 @@ deprecated = "^1.2.10"
 pandas = ">=1.0.0,<3.0.0"
 pillow = "^12.0.0"
 psutil = ">=5.9.0,<8.0.0"
+# Not imported directly: bounds the pyarrow that reaches the tree through
+# reaction-utils -> swifter -> dask[dataframe]. pyarrow 26.0.0 and later refuse
+# numpy 1.x at import time, and declare no numpy requirement of their own, so no
+# resolver can rule the combination out. Only the upper bound is load-bearing; the
+# floor belongs to dask, which sets its own. Drop this entry once numpy<2 is
+# lifted, or if pyarrow stops reaching the tree.
+pyarrow = "<26.0.0"
 requests = "^2.23.0"
 rdchiral = "^1.0.0"
 rdkit = "^2023.9.1"
