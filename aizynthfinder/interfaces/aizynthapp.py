@@ -5,6 +5,7 @@ import logging
 import os
 import signal
 import subprocess
+import sys
 import tempfile
 from typing import TYPE_CHECKING
 
@@ -377,18 +378,43 @@ def main() -> None:
     if args.output:
         filename = args.output
     else:
-        _, filename = tempfile.mkstemp(suffix=".ipynb")
+        # A directory of its own, so that the notebook server started below is rooted
+        # there and its file browser does not list the whole temporary directory.
+        filename = os.path.join(tempfile.mkdtemp(), "aizynthapp.ipynb")
     jupytext.write(notebook, filename, fmt="ipynb")
 
     if args.output:
         print(f"Notebook saved to {filename}. It can now be open with Jupyter notebook")
         return
 
+    reopen_hint = (
+        f"The notebook has been written to {filename} "
+        f"and can be opened with: jupyter notebook {filename}"
+    )
+
     try:
-        proc = subprocess.Popen(f"jupyter notebook {filename}".split())
+        proc = subprocess.Popen(["jupyter", "notebook", filename])
+    except FileNotFoundError:
+        print(
+            "Could not find 'jupyter' on PATH. Activate the environment that "
+            "aizynthfinder is installed in, rather than calling aizynthapp through "
+            f"its full path, and try again. {reopen_hint}",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+
+    try:
         proc.communicate()
     except KeyboardInterrupt:
         proc.send_signal(signal.SIGINT)
+        return
+
+    if proc.returncode:
+        print(
+            f"Jupyter exited with status {proc.returncode}. {reopen_hint}",
+            file=sys.stderr,
+        )
+        sys.exit(proc.returncode)
 
 
 if __name__ == "__main__":

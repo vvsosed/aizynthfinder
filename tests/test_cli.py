@@ -2,6 +2,7 @@ import glob
 import json
 import os
 import sys
+import tempfile
 from typing import Dict, List
 
 import pandas as pd
@@ -119,10 +120,11 @@ def multi_smiles_with_checkpoint_results() -> pd.DataFrame:
 
 
 def test_app_main_no_output(mocker, tmpdir, add_cli_arguments):
-    output_name = str(tmpdir / "temp.ipynb")
-    mkstemp_patch = mocker.patch("aizynthfinder.interfaces.aizynthapp.tempfile.mkstemp")
-    mkstemp_patch.return_value = "dummy", output_name
+    output_name = str(tmpdir / "aizynthapp.ipynb")
+    mkdtemp_patch = mocker.patch("aizynthfinder.interfaces.aizynthapp.tempfile.mkdtemp")
+    mkdtemp_patch.return_value = str(tmpdir)
     popen_patch = mocker.patch("aizynthfinder.interfaces.aizynthapp.subprocess.Popen")
+    popen_patch.return_value.returncode = 0
     add_cli_arguments("--config config_local.yml")
 
     app_main()
@@ -143,6 +145,69 @@ def test_app_main_output(mocker, tmpdir, add_cli_arguments):
     app_main()
 
     popen_patch.assert_not_called()
+
+
+def test_app_main_serves_notebook_from_private_directory(
+    mocker, tmpdir, add_cli_arguments
+):
+    mocker.patch("tempfile.tempdir", str(tmpdir))
+    popen_patch = mocker.patch("aizynthfinder.interfaces.aizynthapp.subprocess.Popen")
+    popen_patch.return_value.returncode = 0
+    add_cli_arguments("--config config_local.yml")
+
+    app_main()
+
+    notebook_path = popen_patch.call_args[0][0][-1]
+    served_directory = os.path.dirname(notebook_path)
+    assert served_directory != tempfile.gettempdir()
+    assert os.listdir(served_directory) == [os.path.basename(notebook_path)]
+
+
+def test_app_main_passes_notebook_path_as_one_argument(
+    mocker, tmpdir, add_cli_arguments
+):
+    directory = tmpdir.mkdir("dir with spaces")
+    mkdtemp_patch = mocker.patch("aizynthfinder.interfaces.aizynthapp.tempfile.mkdtemp")
+    mkdtemp_patch.return_value = str(directory)
+    popen_patch = mocker.patch("aizynthfinder.interfaces.aizynthapp.subprocess.Popen")
+    popen_patch.return_value.returncode = 0
+    add_cli_arguments("--config config_local.yml")
+
+    app_main()
+
+    assert popen_patch.call_args[0][0] == [
+        "jupyter",
+        "notebook",
+        os.path.join(str(directory), "aizynthapp.ipynb"),
+    ]
+
+
+def test_app_main_reports_missing_jupyter(mocker, tmpdir, add_cli_arguments, capsys):
+    mocker.patch("tempfile.tempdir", str(tmpdir))
+    mocker.patch(
+        "aizynthfinder.interfaces.aizynthapp.subprocess.Popen",
+        side_effect=FileNotFoundError(2, "No such file or directory", "jupyter"),
+    )
+    add_cli_arguments("--config config_local.yml")
+
+    with pytest.raises(SystemExit) as exit_info:
+        app_main()
+
+    assert exit_info.value.code != 0
+    assert "jupyter" in capsys.readouterr().err.lower()
+
+
+def test_app_main_propagates_jupyter_failure(mocker, tmpdir, add_cli_arguments, capsys):
+    mocker.patch("tempfile.tempdir", str(tmpdir))
+    popen_patch = mocker.patch("aizynthfinder.interfaces.aizynthapp.subprocess.Popen")
+    popen_patch.return_value.returncode = 17
+    add_cli_arguments("--config config_local.yml")
+
+    with pytest.raises(SystemExit) as exit_info:
+        app_main()
+
+    assert exit_info.value.code == 17
+    assert "jupyter" in capsys.readouterr().err.lower()
 
 
 def test_cli_single_smiles(mocker, add_cli_arguments, tmpdir, capsys):
@@ -441,3 +506,30 @@ def test_download_public_data(tmpdir, mocker, add_cli_arguments):
     assert len(policies["uspto"]) == 2
     stocks = config.get("stock", {})
     assert "zinc" in stocks
+
+
+def test_download_public_data_creates_missing_directory(
+    tmpdir, mocker, add_cli_arguments
+):
+    request_mock = mocker.patch("aizynthfinder.tools.download_public_data.requests.get")
+    response_mock = request_mock.return_value
+    response_mock.__enter__.return_value.iter_content.return_value = [b"abc"]
+    target = os.path.join(str(tmpdir), "not_created_yet")
+    add_cli_arguments(target)
+
+    download_main()
+
+    assert os.path.exists(os.path.join(target, "config.yml"))
+
+
+def test_download_public_data_reports_unusable_path(tmpdir, add_cli_arguments, capsys):
+    target = os.path.join(str(tmpdir), "a_file")
+    with open(target, "w") as fileobj:
+        fileobj.write("")
+    add_cli_arguments(target)
+
+    with pytest.raises(SystemExit) as exit_info:
+        download_main()
+
+    assert exit_info.value.code != 0
+    assert "a_file" in capsys.readouterr().out

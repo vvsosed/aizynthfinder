@@ -8914,4 +8914,4 @@ tf = ["grpcio", "tensorflow", "tensorflow-serving-api"]
 [metadata]
 lock-version = "2.0"
 python-versions = ">=3.10,<3.13"
-content-hash = "048feb72e8d9618d416c17f201c3d6f624f1e135733b8b50bef4b9158eed66d5"
+content-hash = "5d3b1d515fea3fd90d569840aa7f62544cfcbdd397e5ed85c96ddc1743525379"
