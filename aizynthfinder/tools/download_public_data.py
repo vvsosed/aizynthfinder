@@ -73,6 +73,12 @@ def main() -> None:
     path = parser.parse_args().path
 
     try:
+        os.makedirs(path, exist_ok=True)
+    except OSError as err:
+        print(f"Could not use {path} as the download directory: {str(err)}")
+        sys.exit(1)
+
+    try:
         for filespec in FILES_TO_DOWNLOAD.values():
             _download_file(filespec["url"], os.path.join(path, filespec["filename"]))
     except requests.HTTPError as err:
