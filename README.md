@@ -18,26 +18,56 @@ Before you begin, ensure you have met the following requirements:
 
 * Linux, Windows or macOS platforms are supported - as long as the dependencies are supported on these platforms.
 
-* You have installed [anaconda](https://www.anaconda.com/) or [miniconda](https://docs.conda.io/en/latest/miniconda.html) with python 3.10 - 3.12
+* You have a python 3.10 - 3.12 environment. Any environment manager will do - `venv`, [uv](https://docs.astral.sh/uv/), [pyenv](https://github.com/pyenv/pyenv) or [conda](https://docs.conda.io/en/latest/miniconda.html). Conda is not a requirement.
 
-The tool has been developed on a Linux platform, but the software has been tested on Windows 10 and macOS Catalina.
+* Enough memory and disk. The public ZINC stock contains 17.4 million compounds and is held in memory for the duration of a search, so a single target peaks at roughly **5.5 GB of RAM**. 16 GB of RAM is a comfortable minimum; 8 GB will swap. The public data files need about **800 MB** of disk, and an `[all]` installation roughly **6 GB** more.
+
+The tool has been developed on a Linux platform, but the software is also used on Windows and macOS.
 
 ## Installation
 
 ### For end-users
 
-First time, execute the following command in a console or an Anaconda prompt
+First create and activate a python 3.10 - 3.12 environment, for instance with `venv`
 
-    conda create "python>=3.10,<3.13" -n aizynth-env
+    python3.12 -m venv aizynth-env       # on Windows: py -3.12 -m venv aizynth-env
+    source aizynth-env/bin/activate      # on Windows: aizynth-env\Scripts\activate
 
-To install, activate the environment and install the package using pypi
+or, if you prefer conda
 
+    conda create -n aizynth-env "python>=3.10,<3.13"
     conda activate aizynth-env
-    python -m pip install aizynthfinder[all]
+
+Name the interpreter explicitly, as in the `venv` example above. A bare
+`python -m venv` picks up whatever `python` happens to be, and a 3.13 or newer
+interpreter fails only later, with an opaque
+`Could not find a version that satisfies the requirement aizynthfinder` from pip.
+
+Then install the package from pypi
+
+    python -m pip install "aizynthfinder[all]"
 
 for a smaller package, without all the functionality, you can also type
 
     python -m pip install aizynthfinder
+
+Keep the quotes around `"aizynthfinder[all]"`. Shells that expand square brackets as
+a glob pattern - zsh, the default shell on macOS - otherwise fail with
+`no matches found: aizynthfinder[all]`.
+
+> **Known packaging issue.** `aizynthfinder` requires `numpy<2`, but nothing in the
+> dependency tree puts an upper bound on `pyarrow`, which is pulled in transitively by
+> `reaction-utils` -> `swifter` -> `dask[dataframe]` -> `pyarrow>=14.0.1`. A fresh
+> install therefore takes the newest `pyarrow`, which refuses numpy 1.x, and every entry
+> point fails on import with `ImportError: pyarrow requires NumPy 2.0 or newer`.
+> Until an upper bound is added to `pyproject.toml`, also install the version recorded
+> in `poetry.lock`:
+>
+>     python -m pip install "pyarrow==22.0.0"
+
+Check the installation with
+
+    aizynthcli -h
 
 ### For developers
 
@@ -51,32 +81,84 @@ Then execute the following commands in the root of the repository
 
 the `aizynthfinder` package is now installed in editable mode.
 
+Alternatively, with [uv](https://docs.astral.sh/uv/) instead of conda and poetry
+
+    uv venv --python 3.12
+    source .venv/bin/activate
+    uv pip install -e ".[all]"
+    uv pip install "pyarrow==22.0.0"                     # see the known issue above
+
+Activate the environment, as above, rather than calling the executables in `.venv/bin`
+through their full paths: `aizynthapp` starts `jupyter` as a subprocess and will not
+find it on an unmodified `PATH`. Prefixing each command with `uv run` works too.
+
+Note that the development tools are declared in `[tool.poetry.dev-dependencies]`, a
+table that only `poetry` reads, so the commands above install the package and its
+extras but no test or lint tooling. To run the test suite from a `uv` environment,
+install those as well
+
+    uv pip install invoke pytest pytest-black pytest-cov pytest-datadir pytest-mock pytest-mccabe
+
 
 ## Usage
 
-The tool will install the `aizynthcli` and `aizynthapp` tools
-as interfaces to the algorithm:
+### 1. Download the data files
 
-    aizynthcli --config config_local.yml --smiles smiles.txt
-    aizynthapp --config config_local.yml
-
-
-Consult the documentation [here](https://molecularai.github.io/aizynthfinder/) for more information.
-
-To use the tool you need
+Before you can run a search you need
 
     1. A stock file
     2. A trained expansion policy network
     3. A trained filter policy network (optional)
 
-Such files can be downloaded from [figshare](https://figshare.com/articles/AiZynthFinder_a_fast_robust_and_flexible_open-source_software_for_retrosynthetic_planning/12334577) and [here](https://figshare.com/articles/dataset/A_quick_policy_to_filter_reactions_based_on_feasibility_in_AI-guided_retrosynthetic_planning/13280507) or they can be downloaded automatically using
+All of them, together with a ready-made ``config.yml``, are downloaded by
 
 ```
 download_public_data my_folder
 ```
 
-where ``my_folder`` is the folder that you want download to.
-This will create a ``config.yml`` file that you can use with either ``aizynthcli`` or ``aizynthapp``.
+where ``my_folder`` is the folder that you want download to; it is created if it does
+not exist. The download is about 800 MB. The ``config.yml`` that is written contains
+absolute paths, so if you move the folder later, either run the command again or edit
+the paths in the file.
+
+The command above fetches the current expansion and filter models, which are in ONNX
+format. The data published alongside the papers is still available on figshare
+([models](https://figshare.com/articles/AiZynthFinder_a_fast_robust_and_flexible_open-source_software_for_retrosynthetic_planning/12334577),
+[filter policy](https://figshare.com/articles/dataset/A_quick_policy_to_filter_reactions_based_on_feasibility_in_AI-guided_retrosynthetic_planning/13280507)),
+but the *policy model* files there are older Keras HDF5 files, which can only be loaded
+by an installation that includes the optional `tf` extra. Prefer `download_public_data`.
+(This applies to the model files only - stock files such as ``zinc_stock.hdf5`` are
+plain pandas HDF5 tables and need no extra.)
+
+### 2. Run a search
+
+The package installs the `aizynthcli` and `aizynthapp` tools
+as interfaces to the algorithm:
+
+    aizynthcli --config my_folder/config.yml --smiles smiles.txt
+    aizynthapp --config my_folder/config.yml
+
+`--smiles` accepts either the path of a file holding one SMILES per line, or a single
+SMILES string given directly on the command line:
+
+    aizynthcli --config my_folder/config.yml --smiles "CC(=O)Oc1ccccc1C(=O)O"
+
+`aizynthapp` launches a Jupyter notebook as a subprocess and therefore needs `jupyter`
+on your `PATH`: activate the environment rather than calling the executable through its
+full path.
+
+Given no `--output`, `aizynthapp` writes its notebook into a temporary directory of its
+own and roots the notebook server there, so the file browser lists that directory alone
+rather than the whole system temporary directory. That is a tidier listing, not a
+sandbox: the kernel runs as you and a notebook cell can still read and write any file
+you can. The notebook itself is temporary and is left behind in the system temporary
+directory; pass `--output` to keep it somewhere permanent, in which case
+`aizynthapp` only writes the file and you start Jupyter yourself:
+
+    aizynthapp --config my_folder/config.yml --output my_folder/aizynth_gui.ipynb
+    jupyter notebook my_folder/aizynth_gui.ipynb
+
+Consult the documentation [here](https://molecularai.github.io/aizynthfinder/) for more information.
 
 ## Development
 
