@@ -117,7 +117,7 @@ def test_split_andor_tree(shared_datadir, default_config):
     assert len(routes) == 97
 
 
-def test_update(shared_datadir, default_config, setup_stock):
+def test_update(shared_datadir, default_config, setup_stock, tmpdir):
     # Todo: re-write
     setup_stock(
         default_config,
@@ -141,4 +141,4 @@ def test_update(shared_datadir, default_config, setup_stock):
     ]
     assert tree.root.value == saved_root_value
 
-    tree.serialize("temp.json")
+    tree.serialize(str(tmpdir / "temp.json"))
