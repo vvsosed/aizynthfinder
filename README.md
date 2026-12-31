@@ -55,15 +55,17 @@ Keep the quotes around `"aizynthfinder[all]"`. Shells that expand square bracket
 a glob pattern - zsh, the default shell on macOS - otherwise fail with
 `no matches found: aizynthfinder[all]`.
 
-> **Known packaging issue.** `aizynthfinder` requires `numpy<2`, but nothing in the
-> dependency tree puts an upper bound on `pyarrow`, which is pulled in transitively by
-> `reaction-utils` -> `swifter` -> `dask[dataframe]` -> `pyarrow>=14.0.1`. A fresh
-> install therefore takes the newest `pyarrow`, which refuses numpy 1.x, and every entry
-> point fails on import with `ImportError: pyarrow requires NumPy 2.0 or newer`.
-> Until an upper bound is added to `pyproject.toml`, also install the version recorded
-> in `poetry.lock`:
+> **Known packaging issue in released versions.** `aizynthfinder` requires `numpy<2`,
+> while `pyarrow` - reached through `reaction-utils` -> `swifter` -> `dask[dataframe]` -
+> refuses numpy 1.x from version 26.0.0 onwards and declares no numpy requirement of its
+> own, so no installer can rule the combination out. Every entry point then fails on
+> import with `ImportError: pyarrow requires NumPy 2.0 or newer`. Only python 3.11 and
+> 3.12 can run into it, since pyarrow 26 itself requires python 3.11 or newer and no
+> installer will select it on 3.10. This repository bounds pyarrow in `pyproject.toml`,
+> but the packages published on pypi do not, so add the bound yourself alongside
+> whichever of the two commands above you used:
 >
->     python -m pip install "pyarrow==22.0.0"
+>     python -m pip install "pyarrow<26"
 
 Check the installation with
 
@@ -86,7 +88,6 @@ Alternatively, with [uv](https://docs.astral.sh/uv/) instead of conda and poetry
     uv venv --python 3.12
     source .venv/bin/activate
     uv pip install -e ".[all]"
-    uv pip install "pyarrow==22.0.0"                     # see the known issue above
 
 Activate the environment, as above, rather than calling the executables in `.venv/bin`
 through their full paths: `aizynthapp` starts `jupyter` as a subprocess and will not
