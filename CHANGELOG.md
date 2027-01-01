@@ -9,13 +9,24 @@
   `AIZYNTHFINDER_USE_GPU=0` to force CPU. This has little effect on search time:
   inference was measured at 4.5-8.9% of a search with the public models, so it
   bounds the possible speed-up. See `docs/gpu.rst` for the numbers
-- New `search.random_seed` option, which seeds the random number generators used
-  by the search so that a run can be reproduced
+- New `search.random_seed` option, which seeds the random number generators the
+  search uses to break ties. It does not by itself make a run reproducible; see
+  the `Reproducibility` section of `docs/configuration.rst`
+- Template application caches the parsed rdchiral template per SMARTS and the
+  rdchiral product wrapper per molecule, instead of rebuilding both on every
+  application. Measured over four targets: 43.81s to 26.01s, a 40.6% reduction,
+  with identical routes
 
 ### Bugfixes
 
 - `RetroStarCost` no longer calls `float()` on a size-one array, which numpy 2
   removed
+- Template application returns its outcomes in a stable order, so two searches
+  over the same target now return the same routes. Previously the order came
+  from a Python `set` of SMILES strings in `rdchiral` and varied with CPython's
+  per-process string hash randomization. **This changes which reactant sits at a
+  given index, so routes saved by an earlier version will not reproduce position
+  for position**; the set of reactants produced is unchanged
 
 ## Version 4.4.1 2025-12-09
 

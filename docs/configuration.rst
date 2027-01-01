@@ -49,7 +49,7 @@ A more detailed configuration file is shown below
       iteration_limit: 100
       return_first: false
       time_limit: 120
-      # random_seed has no default; set it only to make a run reproducible
+      # random_seed has no default; it seeds tie-breaking, not route ordering
       random_seed: 42
       exclude_target_from_stock: True 
       break_bonds: [[1, 2], [2, 3]]
@@ -142,7 +142,7 @@ algorithm_config: mcts_grouping              -              if is partial or ful
 max_transforms                               6              The maximum depth of the search tree.
 iteration_limit                              100            The maximum number of iterations for the tree search.
 time_limit                                   120            The maximum number of seconds to complete the tree search.
-random_seed                                  -              The seed for the random number generators used by the search, which makes a run reproducible. If not set, the generators are left unseeded.
+random_seed                                  -              The seed for Python's `random` and numpy's legacy global generator, which the search uses to break ties. Must be between 0 and 2**32 - 1. If not set, the generators are left unseeded. This setting is not what makes a run reproducible; see `Reproducibility` below.
 return_first                                 False          If True, the tree search will be terminated as soon as one solution is found.
 exclude_target_from_stock                    True           If True, the target is in stock will be broken down.
 break_bonds                                  []             The list of lists of atom numbers of molecular bonds pairs to break during the search. 
@@ -188,3 +188,32 @@ exclude_from_policy                          []             The list of names of
 filter_cutoff                                0.05           The cut-off for the quick-filter policy.
 use_remote_models                            False          If True, will try to connect to remote Tensorflow servers.
 ============================================ ============== ===========
+
+
+Reproducibility
+---------------
+
+Two searches over the same target, with the same configuration and the same
+installed versions, return the same routes in the same order. No environment
+variable is needed for this.
+
+This was not true before. The reactants a template produces were returned in the
+order of a Python ``set`` of SMILES strings inside ``rdchiral``, and because
+CPython randomizes string hashing for each process, that order differed from one
+run to the next. Since ``reactants[index]`` selects by position, a permuted order
+selected a different molecule, and the search returned different routes. Outcomes
+are now sorted, so the order depends only on the outcomes themselves.
+
+``random_seed`` never addressed this and could not have: it seeds ``random`` and
+``numpy.random``, whereas the order came from string hashing, and
+``PYTHONHASHSEED`` is read only when the interpreter starts. Setting
+``random_seed`` fixes the tie-breaking the search itself does; leaving it unset
+does not make route ordering vary.
+
+The guarantee has limits. It holds for the same machine and the same versions of
+this package, RDKit and rdchiral; it is not a guarantee that a different machine
+or a later RDKit will produce the same routes.
+
+Note that the ordering itself changed when this was fixed. Routes saved by an
+earlier version will not reproduce position for position, although the same set
+of reactants is produced.

@@ -107,16 +107,16 @@ def test_outcome_order_is_independent_of_rdchiral_output_order(mocker):
                 smarts=MULTI_OUTCOME_SMARTS,
             ).reactants
         ]
-        assert produced == baseline, f"order changed for input permutation {permutation}"
+        assert (
+            produced == baseline
+        ), f"order changed for input permutation {permutation}"
 
 
 def test_zero_outcome_template_returns_empty():
     """A template that matches nothing: sorting an empty list is a no-op."""
     mol = TreeMolecule(parent=None, smiles=CATECHOL)
     # Catechol has no nitrogen, so this cannot match
-    rxn = TemplatedRetroReaction(
-        mol, smarts="[N:1]-[C:2]>>[N:1].[Cl;H0;D1;+0:2]-[C:2]"
-    )
+    rxn = TemplatedRetroReaction(mol, smarts="[N:1]-[C:2]>>[N:1].[Cl;H0;D1;+0:2]-[C:2]")
 
     assert rxn.reactants == ()
 
