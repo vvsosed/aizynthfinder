@@ -1,5 +1,20 @@
 # CHANGELOG
 
+## Unreleased
+
+### Features
+
+- ONNX models run on the GPU when CUDAExecutionProvider is available, with CPU
+  fallback. Install `onnxruntime-gpu` in place of `onnxruntime` to enable it; set
+  `AIZYNTHFINDER_USE_GPU=0` to force CPU
+- New `search.random_seed` option, which seeds the random number generators used
+  by the search so that a run can be reproduced
+
+### Bugfixes
+
+- `RetroStarCost` no longer calls `float()` on a size-one array, which numpy 2
+  removed
+
 ## Version 4.4.1 2025-12-09
 
 ### Trivial changes

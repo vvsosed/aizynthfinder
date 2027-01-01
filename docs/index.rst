@@ -70,6 +70,7 @@ whereas if the SMILEs is provided on the command-line it is printed directly to 
     cli
     python_interface
     configuration
+    gpu
     stocks
     scoring
     howto

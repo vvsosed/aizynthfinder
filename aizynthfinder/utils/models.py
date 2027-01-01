@@ -36,8 +36,10 @@ from aizynthfinder.utils.exceptions import ExternalModelAPIError
 # pylint: enable=all
 from aizynthfinder.utils.logging import logger
 
+from aizynthfinder.utils.type_utils import List, Optional
+
 if TYPE_CHECKING:
-    from aizynthfinder.utils.type_utils import Any, Callable, List, Union
+    from aizynthfinder.utils.type_utils import Any, Callable, Union
 
     _ModelInput = Union[np.ndarray, List[np.ndarray]]
 
@@ -49,6 +51,102 @@ os.environ["TF_CPP_MIN_LOG_LEVEL"] = "2"
 TF_SERVING_HOST = os.environ.get("TF_SERVING_HOST")
 TF_SERVING_REST_PORT = os.environ.get("TF_SERVING_REST_PORT")
 TF_SERVING_GRPC_PORT = os.environ.get("TF_SERVING_GRPC_PORT")
+
+# Cache of the ONNX execution providers to request, so that detection happens
+# once rather than on every model load. Read at the first load only, so
+# AIZYNTHFINDER_USE_GPU must be set before then.
+_ONNX_PROVIDERS_CACHE: Optional[List[str]] = None
+
+
+def _onnx_gpu_requested() -> bool:
+    """Whether GPU execution is wanted. Set AIZYNTHFINDER_USE_GPU=0 to force CPU."""
+    value = os.environ.get("AIZYNTHFINDER_USE_GPU", "1").strip().lower()
+    return value not in ("0", "false", "no", "off", "")
+
+
+def _get_onnx_providers() -> List[str]:
+    """
+    Determine the ONNX Runtime execution providers to *request*, in priority order.
+
+    CUDA is requested when it is compiled into onnxruntime and
+    AIZYNTHFINDER_USE_GPU is not "0". TensorRT is deliberately skipped, as it
+    needs libnvinfer, which is often absent.
+
+    A provider listed here is only one that may be *tried*:
+    ``get_available_providers`` reports what onnxruntime was built with, not
+    what can initialise on this machine, so the CUDA provider can still fail
+    when the CUDA or cuDNN runtime libraries are missing. The authoritative
+    check is :func:`_verify_session_providers`, which needs a live session.
+    Never report GPU use from here; it would be a guess.
+
+    :return: the providers to request
+    """
+    global _ONNX_PROVIDERS_CACHE
+
+    if _ONNX_PROVIDERS_CACHE is not None:
+        # A copy: a caller mutating this must not rewrite the decision
+        # for every later model load.
+        return list(_ONNX_PROVIDERS_CACHE)
+
+    available = onnxruntime.get_available_providers()
+    providers = []
+
+    if _onnx_gpu_requested() and "CUDAExecutionProvider" in available:
+        providers.append("CUDAExecutionProvider")
+    if "CPUExecutionProvider" in available:
+        providers.append("CPUExecutionProvider")
+    if not providers:
+        # Neither of the two we know about. Fall back to whatever is offered,
+        # minus TensorRT, which is skipped for the reason given above.
+        providers = [p for p in available if p != "TensorrtExecutionProvider"]
+
+    _ONNX_PROVIDERS_CACHE = providers
+    _logger.info("ONNX Runtime providers requested: %s", providers)
+    return list(providers)
+
+
+def _verify_session_providers(
+    session: onnxruntime.InferenceSession, requested: List[str]
+) -> None:
+    """
+    Report the providers a session actually loaded, and warn on silent fallback.
+
+    onnxruntime does not raise when a requested execution provider fails to
+    initialise: it logs through its own C++ logger and runs on whatever did
+    load, usually CPU. The only trustworthy signal is ``get_providers()`` on a
+    live session, so the GPU-in-use message is emitted here rather than at
+    request time.
+
+    On the first observed fallback, CUDA is dropped from the cached request
+    list so that later model loads neither retry nor re-report the failure.
+
+    :param session: a live inference session
+    :param requested: the providers that session was created with
+    """
+    global _ONNX_PROVIDERS_CACHE
+
+    active = list(session.get_providers())
+    gpu_requested = "CUDAExecutionProvider" in requested
+    gpu_active = "CUDAExecutionProvider" in active
+
+    if gpu_requested and not gpu_active:
+        _logger.warning(
+            "ONNX GPU was requested but CUDAExecutionProvider failed to "
+            "initialise; running inference on CPU. Active providers: %s. "
+            "Check that the CUDA and cuDNN runtime libraries are on the "
+            "library path. Set AIZYNTHFINDER_USE_GPU=0 to silence this.",
+            active,
+        )
+        if _ONNX_PROVIDERS_CACHE is not None:
+            _ONNX_PROVIDERS_CACHE = [
+                p for p in _ONNX_PROVIDERS_CACHE if p != "CUDAExecutionProvider"
+            ]
+    else:
+        _logger.info(
+            "ONNX Runtime active providers: %s (GPU %s)",
+            active,
+            "active" if gpu_active else "disabled",
+        )
 
 
 def load_model(
@@ -140,6 +238,9 @@ class LocalOnnxModel:
 
     The size of the input vector can be determined with the len() method.
 
+    GPU execution is used when onnxruntime provides CUDAExecutionProvider and it
+    initialises. Set AIZYNTHFINDER_USE_GPU=0 to force CPU execution.
+
     :ivar model: the compiled Onnx model
     :ivar output_size: the length of the output vector
 
@@ -150,9 +251,13 @@ class LocalOnnxModel:
         session_options = onnxruntime.SessionOptions()
         session_options.intra_op_num_threads = _get_thread_count_per_core()
 
+        providers = _get_onnx_providers()
         self.model = onnxruntime.InferenceSession(
-            filename, sess_options=session_options
+            filename,
+            sess_options=session_options,
+            providers=providers,
         )
+        _verify_session_providers(self.model, providers)
         self._model_inputs = self.model.get_inputs()
         self._model_output = self.model.get_outputs()[0]
         self._model_dimensions = int(self._model_inputs[0].shape[1])
