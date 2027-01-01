@@ -339,6 +339,16 @@ class TemplatedRetroReaction(RetroReaction):
             )
             reactants = []
 
+        # rdchiral collects its outcomes in a set of SMILES strings and returns
+        # `list(final_outcomes)` (rdchiral/main.py lines 131, 521, 531). CPython
+        # randomizes string hashing per process, so that list arrives in a
+        # different order in every run, and `reactants[index]` would then select
+        # a different molecule. Sorting makes the order a function of the
+        # outcomes alone. The strings are distinct and carry atom map numbers,
+        # so entries that reduce to the same unmapped SMILES still order
+        # deterministically.
+        reactants = sorted(reactants)
+
         # Turning rdchiral outcome into rdkit tuple of tuples to maintain compatibility
         outcomes = []
         for reactant_str in reactants:
