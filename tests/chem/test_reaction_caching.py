@@ -6,6 +6,10 @@ a lot of work instead of doing it for every mol-template pair", and
 `rdchiralRun` opens with `rxn.reset()` to undo template atom-map mutation from
 prior uses.
 """
+# These tests reach into the module's private caching helpers, which is the only
+# way to assert that a template or wrapper was reused rather than rebuilt; the
+# public API deliberately hides that.
+# pylint: disable=protected-access
 import copy
 import pickle
 import threading
@@ -67,7 +71,7 @@ def test_apply_uses_the_cached_template(mocker):
     spy = mocker.spy(reaction_module, "_cached_rdchiral_reaction")
     mol = TreeMolecule(parent=None, smiles=CATECHOL)
 
-    TemplatedRetroReaction(mol, smarts=MULTI_OUTCOME_SMARTS).reactants
+    _ = TemplatedRetroReaction(mol, smarts=MULTI_OUTCOME_SMARTS).reactants
 
     spy.assert_called_once_with(MULTI_OUTCOME_SMARTS)
 
@@ -76,7 +80,7 @@ def test_repeated_applications_parse_the_template_once(mocker):
     real = mocker.spy(reaction_module.rdc, "rdchiralReaction")
 
     for _ in range(3):
-        TemplatedRetroReaction(
+        _ = TemplatedRetroReaction(
             TreeMolecule(parent=None, smiles=CATECHOL), smarts=MULTI_OUTCOME_SMARTS
         ).reactants
 
@@ -89,7 +93,7 @@ def test_repeated_applications_reuse_one_wrapper(mocker):
     mol = TreeMolecule(parent=None, smiles=CATECHOL)
 
     for smarts in (MULTI_OUTCOME_SMARTS, OTHER_SMARTS):
-        TemplatedRetroReaction(mol, smarts=smarts).reactants
+        _ = TemplatedRetroReaction(mol, smarts=smarts).reactants
 
     assert spy.call_count == 1
 
@@ -164,7 +168,7 @@ def test_apply_uses_the_cached_wrapper(mocker):
     spy = mocker.spy(reaction_module, "_cached_product_wrapper")
     mol = TreeMolecule(parent=None, smiles=CATECHOL)
 
-    TemplatedRetroReaction(mol, smarts=MULTI_OUTCOME_SMARTS).reactants
+    _ = TemplatedRetroReaction(mol, smarts=MULTI_OUTCOME_SMARTS).reactants
 
     spy.assert_called_once_with(mol)
 
@@ -181,7 +185,7 @@ def test_reused_objects_give_the_same_outcomes_as_fresh_ones():
 
     # Dirty the cached template by using it repeatedly
     for smiles in molecules:
-        TemplatedRetroReaction(
+        _ = TemplatedRetroReaction(
             TreeMolecule(parent=None, smiles=smiles), smarts=MULTI_OUTCOME_SMARTS
         ).reactants
 
@@ -228,7 +232,7 @@ def test_molecule_is_still_picklable_after_a_template_is_applied():
     states or applied reactions between processes.
     """
     mol = TreeMolecule(parent=None, smiles=CATECHOL)
-    TemplatedRetroReaction(mol, smarts=MULTI_OUTCOME_SMARTS).reactants
+    _ = TemplatedRetroReaction(mol, smarts=MULTI_OUTCOME_SMARTS).reactants
     assert getattr(mol, "_rdchiral_product_wrapper", None) is not None
 
     restored = pickle.loads(pickle.dumps(mol))

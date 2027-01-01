@@ -93,7 +93,7 @@ def test_outcome_order_is_independent_of_rdchiral_output_order(mocker):
         return out
 
     mocker.patch.object(reaction_module.rdc, "rdchiralRun", side_effect=capture)
-    TemplatedRetroReaction(
+    _ = TemplatedRetroReaction(
         TreeMolecule(parent=None, smiles=CATECHOL), smarts=MULTI_OUTCOME_SMARTS
     ).reactants
     raw = captured[0]
@@ -181,7 +181,9 @@ def test_outcomes_are_ordered_by_the_full_mapped_string(mocker):
     shuffled = [raw[1], raw[2], raw[0]]
     # The fixture is only meaningful if the two candidate keys disagree: sorting
     # the whole string must differ from sorting with map numbers stripped.
-    stripped = lambda t: re.sub(r":\d+", "", t)
+    def stripped(template: str) -> str:
+        return re.sub(r":\d+", "", template)
+
     assert sorted(shuffled) != sorted(shuffled, key=stripped)
     mocker.patch.object(reaction_module.rdc, "rdchiralRun", return_value=list(shuffled))
 
@@ -194,7 +196,7 @@ def test_outcomes_are_ordered_by_the_full_mapped_string(mocker):
 
     mocker.patch.object(reaction_module, "TreeMolecule", side_effect=record)
 
-    TemplatedRetroReaction(
+    _ = TemplatedRetroReaction(
         real_tree_molecule(parent=None, smiles=CATECHOL), smarts=MULTI_OUTCOME_SMARTS
     ).reactants
 

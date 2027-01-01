@@ -9,7 +9,6 @@ absence of such a test is why documentation claiming reproducibility without
 These need the downloaded public models and stock, so they skip when the data
 is absent.
 """
-import hashlib
 import os
 import pathlib
 import subprocess
