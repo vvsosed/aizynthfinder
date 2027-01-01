@@ -9,6 +9,7 @@ different routes.
 """
 import itertools
 import os
+import re
 import subprocess
 import sys
 
@@ -24,7 +25,7 @@ from aizynthfinder.chem import TreeMolecule
 from aizynthfinder.chem.reaction import TemplatedRetroReaction
 mol = TreeMolecule(parent=None, smiles={smiles!r})
 rxn = TemplatedRetroReaction(mol, smarts={smarts!r}, use_rdchiral={use_rdchiral!r})
-print("|".join(".".join(m.smiles for m in tup) for tup in rxn.reactants))
+print("|".join(".".join(m.mapped_smiles for m in tup) for tup in rxn.reactants))
 """
 
 
@@ -69,12 +70,16 @@ def test_outcome_order_is_independent_of_rdchiral_output_order(mocker):
     This is the guarantee, stated without reference to the sort key: whatever
     order rdchiral hands over, the reactants come back the same way. Asserting
     "sorted by mapped string" instead would pin the implementation rather than
-    the behaviour, and the mapped strings are not visible from the public API
-    (atom map numbers are rewritten when the TreeMolecule is built).
+    the behaviour.
+
+    Compares mapped_smiles, not smiles: two outcomes can share an unmapped
+    SMILES and differ only in atom map numbering, so comparing the unmapped
+    form would let a sort keyed on it pass while the molecule at a given index
+    still varied.
     """
     mol = TreeMolecule(parent=None, smiles=CATECHOL)
     baseline = [
-        ".".join(m.smiles for m in tup)
+        ".".join(m.mapped_smiles for m in tup)
         for tup in TemplatedRetroReaction(mol, smarts=MULTI_OUTCOME_SMARTS).reactants
     ]
     assert len(baseline) == 4
@@ -101,7 +106,7 @@ def test_outcome_order_is_independent_of_rdchiral_output_order(mocker):
             reaction_module.rdc, "rdchiralRun", return_value=list(permutation)
         )
         produced = [
-            ".".join(m.smiles for m in tup)
+            ".".join(m.mapped_smiles for m in tup)
             for tup in TemplatedRetroReaction(
                 TreeMolecule(parent=None, smiles=CATECHOL),
                 smarts=MULTI_OUTCOME_SMARTS,
@@ -112,11 +117,28 @@ def test_outcome_order_is_independent_of_rdchiral_output_order(mocker):
         ), f"order changed for input permutation {permutation}"
 
 
+AMIDE_SMARTS = "[C:1](=[O:2])-[NH;D2;+0:3]>>[C:1](=[O:2])-[OH].[NH2;D1;+0:3]"
+
+
 def test_zero_outcome_template_returns_empty():
-    """A template that matches nothing: sorting an empty list is a no-op."""
-    mol = TreeMolecule(parent=None, smiles=CATECHOL)
-    # Catechol has no nitrogen, so this cannot match
-    rxn = TemplatedRetroReaction(mol, smarts="[N:1]-[C:2]>>[N:1].[Cl;H0;D1;+0:2]-[C:2]")
+    """A template that matches nothing: sorting an empty list is a no-op.
+
+    The template is exercised on a molecule it does match as well, so an empty
+    result for catechol means "did not match" rather than "template is broken".
+    An earlier version of this test used a malformed SMARTS that mapped two
+    product atoms to :2, and so passed for the wrong reason.
+    """
+    productive = TemplatedRetroReaction(
+        TreeMolecule(parent=None, smiles="CC(=O)Nc1ccccc1"), smarts=AMIDE_SMARTS
+    )
+    assert (
+        productive.reactants
+    ), "template must be productive for this test to mean anything"
+
+    # Catechol has no nitrogen, so the same template cannot match it
+    rxn = TemplatedRetroReaction(
+        TreeMolecule(parent=None, smiles=CATECHOL), smarts=AMIDE_SMARTS
+    )
 
     assert rxn.reactants == ()
 
@@ -133,3 +155,47 @@ def test_rdkit_path_order_is_stable_across_hash_seeds():
     }
 
     assert len(set(results.values())) == 1, f"rdkit path varied by hash seed: {results}"
+    # Guard against passing because the path produced nothing at all
+    assert results["0"]
+
+
+def test_outcomes_are_ordered_by_the_full_mapped_string(mocker):
+    """The sort key must be the whole outcome string, not a derived form.
+
+    A key that ignores atom map numbers (for example the unmapped SMILES) leaves
+    entries that tie under it in rdchiral's own order, which is the randomized
+    order this change exists to remove. Python's sort is stable, so such a key
+    silently reintroduces the bug.
+
+    Asserting this through the produced molecules does not work: the catechol
+    fixture's four outcomes collapse to two distinct mapped forms once
+    `_update_unmapped_atom_num` renumbers them, so a map-insensitive key is
+    invisible there. This pins the order handed to the molecule-building loop
+    instead.
+    """
+    raw = [
+        "[OH:1][c:2]1[cH:3][cH:4][c:5]([Br:9])[cH:6][c:7]1[OH:8]",
+        "[OH:1][c:2]1[cH:3][cH:4][c:5]([Br:10])[cH:6][c:7]1[OH:8]",
+        "[OH:1][c:2]1[cH:3][c:4]([Br:9])[cH:5][cH:6][c:7]1[OH:8]",
+    ]
+    shuffled = [raw[1], raw[2], raw[0]]
+    # The fixture is only meaningful if the two candidate keys disagree: sorting
+    # the whole string must differ from sorting with map numbers stripped.
+    stripped = lambda t: re.sub(r":\d+", "", t)
+    assert sorted(shuffled) != sorted(shuffled, key=stripped)
+    mocker.patch.object(reaction_module.rdc, "rdchiralRun", return_value=list(shuffled))
+
+    seen = []
+    real_tree_molecule = reaction_module.TreeMolecule
+
+    def record(**kwargs):
+        seen.append(kwargs["smiles"])
+        return real_tree_molecule(**kwargs)
+
+    mocker.patch.object(reaction_module, "TreeMolecule", side_effect=record)
+
+    TemplatedRetroReaction(
+        real_tree_molecule(parent=None, smiles=CATECHOL), smarts=MULTI_OUTCOME_SMARTS
+    ).reactants
+
+    assert seen == sorted(shuffled)

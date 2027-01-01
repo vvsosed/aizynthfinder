@@ -1,0 +1,64 @@
+""" End-to-end reproducibility of a tree search.
+
+The template-application tests in `tests/chem/test_reaction_determinism.py`
+pin the ordering of a single application. This pins the property a user
+actually cares about: that two whole searches return the same routes. The
+absence of such a test is why documentation claiming reproducibility without
+`search.random_seed` survived review once.
+
+These need the downloaded public models and stock, so they skip when the data
+is absent.
+"""
+import hashlib
+import os
+import pathlib
+import subprocess
+import sys
+
+import pytest
+
+_CONFIG = pathlib.Path(__file__).parent.parent / "aizynth-data" / "config.yml"
+
+pytestmark = pytest.mark.skipif(
+    not _CONFIG.exists(),
+    reason=f"needs the downloaded public data at {_CONFIG}",
+)
+
+_SCRIPT = """
+import hashlib, json
+from aizynthfinder.aizynthfinder import AiZynthFinder
+finder = AiZynthFinder(configfile={config!r})
+finder.stock.select("zinc")
+finder.expansion_policy.select("uspto")
+finder.filter_policy.select("uspto")
+{seed_line}
+finder.target_smiles = "Oc1ccccc1O"
+finder.tree_search()
+finder.build_routes()
+blob = json.dumps([json.dumps(d, sort_keys=True) for d in finder.routes.dicts])
+print(hashlib.sha256(blob.encode()).hexdigest())
+"""
+
+
+def _search_digest(hash_seed, seed=42):
+    seed_line = f"finder.config.search.random_seed = {seed}" if seed is not None else ""
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            _SCRIPT.format(config=str(_CONFIG), seed_line=seed_line),
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+        env={**os.environ, "PYTHONHASHSEED": hash_seed, "MPLBACKEND": "Agg"},
+    )
+    return proc.stdout.strip().splitlines()[-1]
+
+
+def test_seeded_search_is_reproducible_across_hash_seeds():
+    """With random_seed set, the hash seed must not change the routes."""
+    digests = {seed: _search_digest(seed) for seed in ("0", "1", "12345")}
+
+    assert len(set(digests.values())) == 1, f"routes varied by hash seed: {digests}"
+    assert len(next(iter(digests.values()))) == 64

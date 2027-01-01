@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import abc
 import hashlib
+import threading
 from functools import lru_cache, partial
 from typing import TYPE_CHECKING
 
@@ -22,6 +23,7 @@ from rdkit.Chem import AllChem
 from rdkit.Chem.rdchem import BondDir, BondStereo, ChiralType
 
 from aizynthfinder.chem.mol import (
+    RDCHIRAL_WRAPPER_ATTR,
     Molecule,
     MoleculeException,
     TreeMolecule,
@@ -610,10 +612,32 @@ def hash_reactions(
 # work instead of doing it for every mol-template pair", and `rdchiralRun` begins
 # with `rxn.reset()` to undo the template atom-map mutation left by earlier uses.
 #
+# That mutation is also why the cache is per thread rather than shared. Two
+# threads running one template object rewrite its atom map numbers underneath
+# each other, and the damaged run returns no outcomes or raises a KeyError that
+# `_apply_with_rdchiral` swallows, so reactions vanish without a trace.
+#
 # Bounded deliberately: the USPTO template library has 42,554 entries, while a
 # single search touches a few hundred, so this holds a search comfortably
 # without growing with the library.
-@lru_cache(maxsize=4096)
+_TEMPLATE_CACHE_SIZE = 4096
+_template_cache_state = threading.local()
+
+
+def _parse_rdchiral_template(smarts: str) -> Any:
+    """Parse one SMARTS, looking rdchiral up at call time so it stays patchable."""
+    return rdc.rdchiralReaction(smarts)
+
+
+def _thread_template_cache() -> Any:
+    """Return this thread's template cache, creating it on first use."""
+    cache = getattr(_template_cache_state, "cache", None)
+    if cache is None:
+        cache = lru_cache(maxsize=_TEMPLATE_CACHE_SIZE)(_parse_rdchiral_template)
+        _template_cache_state.cache = cache
+    return cache
+
+
 def _cached_rdchiral_reaction(smarts: str) -> Any:
     """
     Parse a reaction SMARTS into an rdchiral reaction, reusing earlier results.
@@ -622,9 +646,18 @@ def _cached_rdchiral_reaction(smarts: str) -> Any:
     on every call rather than only the first.
 
     :param smarts: the reaction SMARTS
-    :return: the parsed rdchiral reaction
+    :return: the parsed rdchiral reaction, private to the calling thread
     """
-    return rdc.rdchiralReaction(smarts)
+    return _thread_template_cache()(smarts)
+
+
+# Mirrors the lru_cache surface, scoped to the calling thread
+_cached_rdchiral_reaction.cache_clear = (  # type: ignore[attr-defined]
+    lambda: _thread_template_cache().cache_clear()
+)
+_cached_rdchiral_reaction.cache_info = (  # type: ignore[attr-defined]
+    lambda: _thread_template_cache().cache_info()
+)
 
 
 def _cached_product_wrapper(mol: TreeMolecule) -> Any:
@@ -633,9 +666,14 @@ def _cached_product_wrapper(mol: TreeMolecule) -> Any:
 
     The wrapper describes one molecule, so it is cached on that molecule rather
     than in a module-level mapping: its lifetime is the molecule's, and nothing
-    global grows as a search proceeds. This is safe because `Molecule.sanitize`
-    is idempotent, so the molecule cannot change underneath a wrapper that
-    already describes it.
+    global grows as a search proceeds. It is keyed by object identity, not by
+    structure, because the wrapper carries its molecule's atom maps and two
+    molecules of the same compound do not share them.
+
+    What makes this safe is that every `SetAtomMapNum` on a molecule's
+    `mapped_mol` happens inside `TreeMolecule.__init__`, before any wrapper for
+    it can exist. `Molecule._clear_cache` drops the wrapper as well, so a
+    molecule that is mutated later does not keep a stale one.
 
     `_RdChiralProductWrapper` is looked up as a module global at call time, so
     the rebinding done for RDCHIRAL_CPP at the foot of this module is honoured.
@@ -643,10 +681,10 @@ def _cached_product_wrapper(mol: TreeMolecule) -> Any:
     :param mol: the molecule to wrap
     :return: the rdchiral reactants wrapper for that molecule
     """
-    wrapper = getattr(mol, "_rdchiral_product_wrapper", None)
+    wrapper = getattr(mol, RDCHIRAL_WRAPPER_ATTR, None)
     if wrapper is None:
         wrapper = _RdChiralProductWrapper(mol)
-        setattr(mol, "_rdchiral_product_wrapper", wrapper)
+        setattr(mol, RDCHIRAL_WRAPPER_ATTR, wrapper)
     return wrapper
 
 

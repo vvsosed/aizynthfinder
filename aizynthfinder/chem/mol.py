@@ -24,6 +24,12 @@ if TYPE_CHECKING:
     )
 
 
+# Name of the attribute under which `aizynthfinder.chem.reaction` caches the
+# rdchiral wrapper for a molecule. Declared here because this module owns the
+# molecule's state: it is excluded from pickling and dropped on cache clear.
+RDCHIRAL_WRAPPER_ATTR = "_rdchiral_product_wrapper"
+
+
 class Molecule:
     """
     A base class for molecules. Encapsulate an RDKit mol object and
@@ -79,6 +85,20 @@ class Molecule:
         if not isinstance(other, Molecule):
             return False
         return self.inchi_key == other.inchi_key
+
+    def __getstate__(self) -> dict:
+        """
+        Return the picklable state of this molecule.
+
+        The rdchiral wrapper cached by `aizynthfinder.chem.reaction` holds RDKit
+        `Atom` objects and a lambda, none of which can be pickled, so it is
+        dropped here. It is a cache and is rebuilt on demand.
+
+        :return: the object state without the rdchiral wrapper
+        """
+        state = self.__dict__.copy()
+        state.pop(RDCHIRAL_WRAPPER_ATTR, None)
+        return state
 
     def __len__(self) -> int:
         return self.rd_mol.GetNumAtoms()
@@ -239,6 +259,9 @@ class Molecule:
         self._fingerprints = {}
         self._atom_mappings = {}
         self._reverse_atom_mappings = {}
+        # The rdchiral wrapper describes this molecule's atoms, so it is stale
+        # once the molecule changes
+        self.__dict__.pop(RDCHIRAL_WRAPPER_ATTR, None)
 
 
 class TreeMolecule(Molecule):

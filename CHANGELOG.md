@@ -10,8 +10,9 @@
   inference was measured at 4.5-8.9% of a search with the public models, so it
   bounds the possible speed-up. See `docs/gpu.rst` for the numbers
 - New `search.random_seed` option, which seeds the random number generators the
-  search uses to break ties. It does not by itself make a run reproducible; see
-  the `Reproducibility` section of `docs/configuration.rst`
+  search uses to break ties between equally scored nodes. Together with the
+  ordering fix below, setting it makes a run reproducible; see the
+  `Reproducibility` section of `docs/configuration.rst`
 - Template application caches the parsed rdchiral template per SMARTS and the
   rdchiral product wrapper per molecule, instead of rebuilding both on every
   application. Measured over four targets: 43.81s to 26.01s, a 40.6% reduction,
@@ -22,11 +23,19 @@
 - `RetroStarCost` no longer calls `float()` on a size-one array, which numpy 2
   removed
 - Template application returns its outcomes in a stable order, so two searches
-  over the same target now return the same routes. Previously the order came
+  over the same target return the same routes when `search.random_seed` is set.
+  Without a seed they can still differ, because the search breaks ties between
+  equally scored nodes randomly. Previously the order came
   from a Python `set` of SMILES strings in `rdchiral` and varied with CPython's
   per-process string hash randomization. **This changes which reactant sits at a
   given index, so routes saved by an earlier version will not reproduce position
   for position**; the set of reactants produced is unchanged
+- A parsed template is no longer shared between threads. `rdchiralRun` rewrites
+  a template's atom map numbers, so threads sharing one dropped reactions
+  silently; under 8 threads, 2,635 of 9,600 applications returned nothing
+- A molecule can still be pickled and deep-copied after a template has been
+  applied to it. The cached rdchiral wrapper holds RDKit atoms, which cannot be
+  pickled, and is now excluded from the molecule's state
 
 ## Version 4.4.1 2025-12-09
 
