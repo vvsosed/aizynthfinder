@@ -17,11 +17,24 @@ import sys
 
 import pytest
 
-_CONFIG = pathlib.Path(__file__).parent.parent / "aizynth-data" / "config.yml"
+# CI can point this at its own copy of the public data; otherwise these fall
+# back to the local download, which is git-ignored and so absent on a fresh
+# clone. When they skip, the ordering fix itself is still covered without any
+# data by tests/chem/test_reaction_determinism.py -- what is lost here is the
+# end-to-end check that a whole search reproduces, which is the gap that let a
+# false reproducibility claim ship once already.
+_CONFIG = pathlib.Path(
+    os.environ.get(
+        "AIZYNTHFINDER_TEST_CONFIG",
+        pathlib.Path(__file__).parent.parent / "aizynth-data" / "config.yml",
+    )
+)
 
 pytestmark = pytest.mark.skipif(
     not _CONFIG.exists(),
-    reason=f"needs the downloaded public data at {_CONFIG}",
+    reason=(
+        f"needs the public data; set AIZYNTHFINDER_TEST_CONFIG or download to {_CONFIG}"
+    ),
 )
 
 _SCRIPT = """

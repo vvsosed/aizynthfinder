@@ -232,5 +232,10 @@ The guarantee has limits:
   the public template library.
 
 Note that the ordering itself changed when this was fixed. Routes saved by an
-earlier version will not reproduce position for position, although the same set
-of reactants is produced.
+earlier version will not reproduce position for position, although a template
+still produces the same set of reactants.
+
+This reaches ``AiZynthExpander.do_expansion`` too, and there it changes the
+result rather than only its order: the expander keeps the first outcome of each
+template, so for a multi-outcome template it now returns a different reactant
+set than an earlier version did.

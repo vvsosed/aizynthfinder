@@ -31,7 +31,13 @@
   from a Python `set` of SMILES strings in `rdchiral` and varied with CPython's
   per-process string hash randomization. **This changes which reactant sits at a
   given index, so routes saved by an earlier version will not reproduce position
-  for position**; the set of reactants produced is unchanged
+  for position**; the set of reactants produced by a template is unchanged.
+  `AiZynthExpander.do_expansion` is affected more directly: it keeps only the
+  first outcome of each template, both for its uniqueness key and in
+  `ReactionTreeFromExpansion`, and neither consults `RetroReaction.index`. For a
+  multi-outcome template it therefore returns a **different reactant set** than
+  before, which also shifts `expansion_rank` and which reactions collapse
+  together
 - A parsed template is no longer shared between threads. `rdchiralRun` rewrites
   a template's atom map numbers, so threads sharing one dropped reactions
   silently; under 8 threads, 2,635 of 9,600 applications returned nothing
