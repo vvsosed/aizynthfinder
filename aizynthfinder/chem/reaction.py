@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import abc
 import hashlib
-from functools import partial
+from functools import lru_cache, partial
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -324,7 +324,7 @@ class TemplatedRetroReaction(RetroReaction):
         Apply a reactions smarts to a molecule and return the products (reactants for retro templates)
         Will try to sanitize the reactants, and if that fails it will not return that molecule
         """
-        reaction = rdc.rdchiralReaction(self.smarts)
+        reaction = _cached_rdchiral_reaction(self.smarts)
         rct = _RdChiralProductWrapper(self.mol)
         try:
             reactants = rdc.rdchiralRun(reaction, rct, keep_mapnums=True)
@@ -602,6 +602,29 @@ def hash_reactions(
         hash_list.sort()
     hash_list_str = ".".join(hash_list)
     return hashlib.sha224(hash_list_str.encode("utf8")).hexdigest()
+
+
+# A template is parsed into the same object every time, so parsing it once per
+# distinct SMARTS rather than once per application is safe. rdchiral intends
+# this: `rdchiralReaction`'s docstring says the class exists "to pre-do a lot of
+# work instead of doing it for every mol-template pair", and `rdchiralRun` begins
+# with `rxn.reset()` to undo the template atom-map mutation left by earlier uses.
+#
+# Bounded deliberately: the USPTO template library has 42,554 entries, while a
+# single search touches a few hundred, so this holds a search comfortably
+# without growing with the library.
+@lru_cache(maxsize=4096)
+def _cached_rdchiral_reaction(smarts: str) -> Any:
+    """
+    Parse a reaction SMARTS into an rdchiral reaction, reusing earlier results.
+
+    `lru_cache` does not cache exceptions, so an invalid template keeps raising
+    on every call rather than only the first.
+
+    :param smarts: the reaction SMARTS
+    :return: the parsed rdchiral reaction
+    """
+    return rdc.rdchiralReaction(smarts)
 
 
 class _RdChiralProductWrapper:
