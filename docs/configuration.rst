@@ -195,7 +195,9 @@ Reproducibility
 
 Set ``random_seed`` and two searches over the same target, with the same
 configuration and the same installed versions, return the same routes in the
-same order. No environment variable is needed.
+same order. No environment variable is needed. This was checked for every
+search algorithm the package ships: MCTS, including both ``mcts_grouping``
+modes, Retro*, DFPN and breadth-first.
 
 Without ``random_seed`` the routes can still differ between runs. The search
 breaks ties between equally scored nodes with ``random.choice`` and
