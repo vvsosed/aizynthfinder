@@ -143,4 +143,9 @@ coverage/
 # Files created by the tool
 smiles.txt
 config_local.yml
+trees.json
+output.json.gz
 devtools/seldon-output-*/
+
+# Downloaded public data (models, templates, stock) + generated config
+aizynth-data/
