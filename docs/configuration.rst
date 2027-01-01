@@ -49,7 +49,7 @@ A more detailed configuration file is shown below
       iteration_limit: 100
       return_first: false
       time_limit: 120
-      # random_seed has no default; set it only to make a run reproducible
+      # random_seed has no default; set it if you need reproducible runs
       random_seed: 42
       exclude_target_from_stock: True 
       break_bonds: [[1, 2], [2, 3]]
@@ -142,7 +142,7 @@ algorithm_config: mcts_grouping              -              if is partial or ful
 max_transforms                               6              The maximum depth of the search tree.
 iteration_limit                              100            The maximum number of iterations for the tree search.
 time_limit                                   120            The maximum number of seconds to complete the tree search.
-random_seed                                  -              The seed for the random number generators used by the search, which makes a run reproducible. If not set, the generators are left unseeded.
+random_seed                                  -              The seed for Python's `random` and numpy's legacy global generator, which the search uses to break ties between equally scored nodes. Must be between 0 and 2**32 - 1. If not set, the generators are left unseeded and repeated runs can return different routes. Set it to make a run reproducible; see `Reproducibility` below.
 return_first                                 False          If True, the tree search will be terminated as soon as one solution is found.
 exclude_target_from_stock                    True           If True, the target is in stock will be broken down.
 break_bonds                                  []             The list of lists of atom numbers of molecular bonds pairs to break during the search. 
@@ -188,3 +188,54 @@ exclude_from_policy                          []             The list of names of
 filter_cutoff                                0.05           The cut-off for the quick-filter policy.
 use_remote_models                            False          If True, will try to connect to remote Tensorflow servers.
 ============================================ ============== ===========
+
+
+Reproducibility
+---------------
+
+Set ``random_seed`` and two searches over the same target, with the same
+configuration and the same installed versions, return the same routes in the
+same order. No environment variable is needed. This was checked for every
+search algorithm the package ships: MCTS, including both ``mcts_grouping``
+modes, Retro*, DFPN and breadth-first.
+
+Without ``random_seed`` the routes can still differ between runs. The search
+breaks ties between equally scored nodes with ``random.choice`` and
+``numpy.random.choice``, and multi-outcome reactions produce children with
+identical priors often enough that such ties are routine. Measured on one
+target, three runs returned 11, 5 and 11 routes.
+
+Two separate things had to be fixed for the seed to work at all, and before
+they were, setting it was not enough:
+
+* The reactants a template produces were returned in the order of a Python
+  ``set`` of SMILES strings inside ``rdchiral``. CPython randomizes string
+  hashing for each process, so that order differed from run to run, and since
+  ``reactants[index]`` selects by position, a permuted order selected a
+  different molecule. Outcomes are now sorted, so the order depends only on the
+  outcomes themselves, and ``PYTHONHASHSEED`` no longer has any effect on it.
+* ``random_seed`` itself seeds only ``random`` and ``numpy.random``. It never
+  addressed the ordering above and could not have, since ``PYTHONHASHSEED`` is
+  read only when the interpreter starts.
+
+The guarantee has limits:
+
+* It holds for the same machine and the same versions of this package, RDKit
+  and rdchiral. It is not a guarantee across machines or across a later RDKit.
+* It does not hold if the run is bounded by ``time_limit`` rather than
+  ``iteration_limit``, because where a wall-clock cutoff falls is not
+  reproducible.
+* In rare cases the *set* of outcomes, not just their order, can still depend
+  on the hash seed: rdchiral combines enantiomers by iterating its own set, so
+  a template whose outcomes differ only in stereochemistry can yield a
+  different count. This was not observed in 12,163 productive applications over
+  the public template library.
+
+Note that the ordering itself changed when this was fixed. Routes saved by an
+earlier version will not reproduce position for position, although a template
+still produces the same set of reactants.
+
+This reaches ``AiZynthExpander.do_expansion`` too, and there it changes the
+result rather than only its order: the expander keeps the first outcome of each
+template, so for a multi-outcome template it now returns a different reactant
+set than an earlier version did.

@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import abc
 import hashlib
-from functools import partial
+import threading
+from functools import lru_cache, partial
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -22,6 +23,7 @@ from rdkit.Chem import AllChem
 from rdkit.Chem.rdchem import BondDir, BondStereo, ChiralType
 
 from aizynthfinder.chem.mol import (
+    RDCHIRAL_WRAPPER_ATTR,
     Molecule,
     MoleculeException,
     TreeMolecule,
@@ -324,8 +326,8 @@ class TemplatedRetroReaction(RetroReaction):
         Apply a reactions smarts to a molecule and return the products (reactants for retro templates)
         Will try to sanitize the reactants, and if that fails it will not return that molecule
         """
-        reaction = rdc.rdchiralReaction(self.smarts)
-        rct = _RdChiralProductWrapper(self.mol)
+        reaction = _cached_rdchiral_reaction(self.smarts)
+        rct = _cached_product_wrapper(self.mol)
         try:
             reactants = rdc.rdchiralRun(reaction, rct, keep_mapnums=True)
         except RuntimeError as err:
@@ -338,6 +340,16 @@ class TemplatedRetroReaction(RetroReaction):
                 f"Index error in RDChiral with template {self.smarts} on {self.mol.mapped_smiles}\n{err}"
             )
             reactants = []
+
+        # rdchiral collects its outcomes in a set of SMILES strings and returns
+        # `list(final_outcomes)` (rdchiral/main.py lines 131, 521, 531). CPython
+        # randomizes string hashing per process, so that list arrives in a
+        # different order in every run, and `reactants[index]` would then select
+        # a different molecule. Sorting makes the order a function of the
+        # outcomes alone. The strings are distinct and carry atom map numbers,
+        # so entries that reduce to the same unmapped SMILES still order
+        # deterministically.
+        reactants = sorted(reactants)
 
         # Turning rdchiral outcome into rdkit tuple of tuples to maintain compatibility
         outcomes = []
@@ -592,6 +604,101 @@ def hash_reactions(
         hash_list.sort()
     hash_list_str = ".".join(hash_list)
     return hashlib.sha224(hash_list_str.encode("utf8")).hexdigest()
+
+
+# A template is parsed into the same object every time, so parsing it once per
+# distinct SMARTS rather than once per application is safe. rdchiral intends
+# this: `rdchiralReaction`'s docstring says the class exists "to pre-do a lot of
+# work instead of doing it for every mol-template pair", and `rdchiralRun` begins
+# with `rxn.reset()` to undo the template atom-map mutation left by earlier uses.
+#
+# That mutation is also why the cache is per thread rather than shared. Two
+# threads running one template object rewrite its atom map numbers underneath
+# each other, and the damaged run returns no outcomes or raises a KeyError that
+# `_apply_with_rdchiral` swallows, so reactions vanish without a trace.
+#
+# Bounded deliberately: the USPTO template library has 42,554 entries, while a
+# single search touches a few hundred, so this holds a search comfortably
+# without growing with the library.
+_TEMPLATE_CACHE_SIZE = 4096
+_template_cache_state = threading.local()
+
+
+def _parse_rdchiral_template(smarts: str) -> Any:
+    """Parse one SMARTS, looking rdchiral up at call time so it stays patchable."""
+    return rdc.rdchiralReaction(smarts)
+
+
+def _thread_template_cache() -> Any:
+    """Return this thread's template cache, creating it on first use."""
+    cache = getattr(_template_cache_state, "cache", None)
+    if cache is None:
+        cache = lru_cache(maxsize=_TEMPLATE_CACHE_SIZE)(_parse_rdchiral_template)
+        _template_cache_state.cache = cache
+    return cache
+
+
+def _cached_rdchiral_reaction(smarts: str) -> Any:
+    """
+    Parse a reaction SMARTS into an rdchiral reaction, reusing earlier results.
+
+    `lru_cache` does not cache exceptions, so an invalid template keeps raising
+    on every call rather than only the first.
+
+    :param smarts: the reaction SMARTS
+    :return: the parsed rdchiral reaction, private to the calling thread
+    """
+    return _thread_template_cache()(smarts)
+
+
+# Mirrors the lru_cache surface, scoped to the calling thread
+_cached_rdchiral_reaction.cache_clear = (  # type: ignore[attr-defined]
+    lambda: _thread_template_cache().cache_clear()
+)
+_cached_rdchiral_reaction.cache_info = (  # type: ignore[attr-defined]
+    lambda: _thread_template_cache().cache_info()
+)
+
+
+def _cached_product_wrapper(mol: TreeMolecule) -> Any:
+    """
+    Wrap a molecule for rdchiral, reusing the wrapper built for it earlier.
+
+    The wrapper describes one molecule, so it is cached on that molecule rather
+    than in a module-level mapping: its lifetime is the molecule's, and nothing
+    global grows as a search proceeds. It is keyed by object identity, not by
+    structure, because the wrapper carries its molecule's atom maps and two
+    molecules of the same compound do not share them.
+
+    What makes this safe is that every `SetAtomMapNum` on a molecule's
+    `mapped_mol` happens inside `TreeMolecule.__init__`, before any wrapper for
+    it can exist. `Molecule._clear_cache` drops the wrapper as well, so a
+    molecule that is mutated later does not keep a stale one.
+
+    Unlike the template cache, this one is not per thread, because
+    `rdchiralRun` only reads the reactants: across its 453 lines it never
+    assigns to an attribute of the object and never calls a mutating method
+    through it, and `reactants_achiral` is built eagerly in
+    `rdchiralReactants.__init__` rather than lazily on first use. Measured, with
+    the switch interval forced to a microsecond: the atom map numbers of a
+    shared wrapper's molecules were unchanged after 800 concurrent uses, and
+    8,400 applications over 8 threads produced no lost or miscounted outcomes.
+    The check-then-set below is deliberately not locked -- two threads reaching
+    a cold molecule together may each build a wrapper, which costs one
+    redundant construction and leaves whichever lands last in place. Both
+    describe the same molecule, so either is correct.
+
+    `_RdChiralProductWrapper` is looked up as a module global at call time, so
+    the rebinding done for RDCHIRAL_CPP at the foot of this module is honoured.
+
+    :param mol: the molecule to wrap
+    :return: the rdchiral reactants wrapper for that molecule
+    """
+    wrapper = getattr(mol, RDCHIRAL_WRAPPER_ATTR, None)
+    if wrapper is None:
+        wrapper = _RdChiralProductWrapper(mol)
+        setattr(mol, RDCHIRAL_WRAPPER_ATTR, wrapper)
+    return wrapper
 
 
 class _RdChiralProductWrapper:

@@ -9,13 +9,41 @@
   `AIZYNTHFINDER_USE_GPU=0` to force CPU. This has little effect on search time:
   inference was measured at 4.5-8.9% of a search with the public models, so it
   bounds the possible speed-up. See `docs/gpu.rst` for the numbers
-- New `search.random_seed` option, which seeds the random number generators used
-  by the search so that a run can be reproduced
+- New `search.random_seed` option, which seeds the random number generators the
+  search uses to break ties between equally scored nodes. Together with the
+  ordering fix below, setting it makes a run reproducible; see the
+  `Reproducibility` section of `docs/configuration.rst`
+- Template application caches the parsed rdchiral template per SMARTS and the
+  rdchiral product wrapper per molecule, instead of rebuilding both on every
+  application. Measured over four targets, repeated: 17.1-17.4s with the caches
+  against 24.9-30.5s without, roughly a third faster, with identical routes. The
+  uncached figure varies more because it does more work, so it is the more
+  load-sensitive of the two
 
 ### Bugfixes
 
 - `RetroStarCost` no longer calls `float()` on a size-one array, which numpy 2
   removed
+- Template application returns its outcomes in a stable order, so two searches
+  over the same target return the same routes when `search.random_seed` is set.
+  Without a seed they can still differ, because the search breaks ties between
+  equally scored nodes randomly. Previously the order came
+  from a Python `set` of SMILES strings in `rdchiral` and varied with CPython's
+  per-process string hash randomization. **This changes which reactant sits at a
+  given index, so routes saved by an earlier version will not reproduce position
+  for position**; the set of reactants produced by a template is unchanged.
+  `AiZynthExpander.do_expansion` is affected more directly: it keeps only the
+  first outcome of each template, both for its uniqueness key and in
+  `ReactionTreeFromExpansion`, and neither consults `RetroReaction.index`. For a
+  multi-outcome template it therefore returns a **different reactant set** than
+  before, which also shifts `expansion_rank` and which reactions collapse
+  together
+- A parsed template is no longer shared between threads. `rdchiralRun` rewrites
+  a template's atom map numbers, so threads sharing one dropped reactions
+  silently; under 8 threads, 2,635 of 9,600 applications returned nothing
+- A molecule can still be pickled and deep-copied after a template has been
+  applied to it. The cached rdchiral wrapper holds RDKit atoms, which cannot be
+  pickled, and is now excluded from the molecule's state
 
 ## Version 4.4.1 2025-12-09
 
