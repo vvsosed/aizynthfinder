@@ -132,18 +132,24 @@ by an installation that includes the optional `tf` extra. Prefer `download_publi
 plain pandas HDF5 tables and need no extra.)
 
 Model inference runs on the CPU by default. On a machine with a CUDA-capable GPU,
-swap the runtime to use it instead:
+the policy models can run on it instead:
 
 ```
 python -m pip uninstall onnxruntime
 python -m pip install onnxruntime-gpu
 ```
 
-The two cannot be installed together, since they ship the same `onnxruntime`
-package; `onnxruntime-gpu` includes the CPU provider as well. There are no macOS
-wheels for it, and recent releases cover Python 3.11 and newer only. Set
-`AIZYNTHFINDER_USE_GPU=0` to force CPU execution. See `docs/gpu.rst` for how to
-confirm which device is actually in use.
+Expect little from this. With the public models on a 12-core CPU, inference was
+measured at 6.7% of total search time, which is the ceiling on what a GPU can
+save; most of a search goes on reaction-template application, which stays on the
+CPU regardless. Measure your own workload before installing a 250 MB wheel.
+
+The two runtimes cannot be installed together, since they ship the same
+`onnxruntime` package; `onnxruntime-gpu` includes the CPU provider as well. Only
+NVIDIA GPUs are supported, there are no macOS wheels, and recent releases cover
+Python 3.11 and newer only. Set `AIZYNTHFINDER_USE_GPU=0` to force CPU execution.
+See `docs/gpu.rst` for the measurements and for how to confirm which device is
+actually in use.
 
 ### 2. Run a search
 

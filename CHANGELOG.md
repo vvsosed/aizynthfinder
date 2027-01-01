@@ -6,7 +6,9 @@
 
 - ONNX models run on the GPU when CUDAExecutionProvider is available, with CPU
   fallback. Install `onnxruntime-gpu` in place of `onnxruntime` to enable it; set
-  `AIZYNTHFINDER_USE_GPU=0` to force CPU
+  `AIZYNTHFINDER_USE_GPU=0` to force CPU. This has little effect on search time:
+  inference was measured at 4.5-8.9% of a search with the public models, so it
+  bounds the possible speed-up. See `docs/gpu.rst` for the numbers
 - New `search.random_seed` option, which seeds the random number generators used
   by the search so that a run can be reproduced
 
