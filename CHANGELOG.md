@@ -15,8 +15,10 @@
   `Reproducibility` section of `docs/configuration.rst`
 - Template application caches the parsed rdchiral template per SMARTS and the
   rdchiral product wrapper per molecule, instead of rebuilding both on every
-  application. Measured over four targets: 43.81s to 26.01s, a 40.6% reduction,
-  with identical routes
+  application. Measured over four targets, repeated: 17.1-17.4s with the caches
+  against 24.9-30.5s without, roughly a third faster, with identical routes. The
+  uncached figure varies more because it does more work, so it is the more
+  load-sensitive of the two
 
 ### Bugfixes
 
