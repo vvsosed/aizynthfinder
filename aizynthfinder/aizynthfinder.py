@@ -2,10 +2,12 @@
 """
 from __future__ import annotations
 
+import random
 import time
 from collections import defaultdict
 from typing import TYPE_CHECKING
 
+import numpy as np
 from tqdm import tqdm
 
 from aizynthfinder.analysis import (
@@ -208,6 +210,7 @@ class AiZynthFinder:
             self.prepare_tree()
         # This is for type checking, prepare_tree is creating it.
         assert self.tree is not None
+        self._set_random_seed()
         self.search_stats = {"returned_first": False, "iterations": 0}
 
         time0 = time.time()
@@ -248,6 +251,21 @@ class AiZynthFinder:
         self._logger.debug("Search completed")
         self.search_stats["time"] = time_past
         return time_past
+
+    def _set_random_seed(self) -> None:
+        """Seed the RNGs used by the search, for reproducible runs."""
+        seed = self.config.search.random_seed
+        if seed is None:
+            return
+        # Checked before either generator is touched, so a bad value cannot
+        # leave the process half-seeded. numpy's legacy seeding takes only
+        # this range, which is narrower than what random.seed accepts.
+        if not 0 <= seed < 2**32:
+            raise ValueError(
+                f"search.random_seed must be between 0 and 2**32 - 1, got {seed}"
+            )
+        random.seed(seed)
+        np.random.seed(seed)
 
     def _setup_focussed_bonds(self, target_mol: Molecule) -> None:
         """
