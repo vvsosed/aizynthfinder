@@ -325,7 +325,7 @@ class TemplatedRetroReaction(RetroReaction):
         Will try to sanitize the reactants, and if that fails it will not return that molecule
         """
         reaction = _cached_rdchiral_reaction(self.smarts)
-        rct = _RdChiralProductWrapper(self.mol)
+        rct = _cached_product_wrapper(self.mol)
         try:
             reactants = rdc.rdchiralRun(reaction, rct, keep_mapnums=True)
         except RuntimeError as err:
@@ -625,6 +625,29 @@ def _cached_rdchiral_reaction(smarts: str) -> Any:
     :return: the parsed rdchiral reaction
     """
     return rdc.rdchiralReaction(smarts)
+
+
+def _cached_product_wrapper(mol: TreeMolecule) -> Any:
+    """
+    Wrap a molecule for rdchiral, reusing the wrapper built for it earlier.
+
+    The wrapper describes one molecule, so it is cached on that molecule rather
+    than in a module-level mapping: its lifetime is the molecule's, and nothing
+    global grows as a search proceeds. This is safe because `Molecule.sanitize`
+    is idempotent, so the molecule cannot change underneath a wrapper that
+    already describes it.
+
+    `_RdChiralProductWrapper` is looked up as a module global at call time, so
+    the rebinding done for RDCHIRAL_CPP at the foot of this module is honoured.
+
+    :param mol: the molecule to wrap
+    :return: the rdchiral reactants wrapper for that molecule
+    """
+    wrapper = getattr(mol, "_rdchiral_product_wrapper", None)
+    if wrapper is None:
+        wrapper = _RdChiralProductWrapper(mol)
+        setattr(mol, "_rdchiral_product_wrapper", wrapper)
+    return wrapper
 
 
 class _RdChiralProductWrapper:
