@@ -346,6 +346,10 @@ def mock_onnx_model(mocker: pytest_mock.MockerFixture):
         ) -> List[np.ndarray]:
             return [np.array([[0.2, 0.7, 0.1]])]
 
+        @staticmethod
+        def get_providers() -> List[str]:
+            return ["CPUExecutionProvider"]
+
     mocker.patch(
         "aizynthfinder.utils.models.onnxruntime.SessionOptions",
         return_value=MockOnnxSessionOptions,

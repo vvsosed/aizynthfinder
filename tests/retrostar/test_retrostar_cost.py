@@ -1,3 +1,5 @@
+import warnings
+
 import pytest
 
 from aizynthfinder.chem import Molecule
@@ -13,6 +15,20 @@ def test_retrostar_cost(setup_mocked_model):
 
     cost = RetroStarCost(model_path="dummy", fingerprint_length=10, dropout_rate=0.0)
     assert pytest.approx(cost.calculate(mol), abs=0.001) == 30
+
+
+def test_retrostar_cost_extracts_scalar_without_deprecated_cast(setup_mocked_model):
+    """numpy 2 removed float() on a size-one array; .item() is the supported form."""
+    mol = Molecule(smiles="CCCC")
+    cost = RetroStarCost(model_path="dummy", fingerprint_length=10, dropout_rate=0.0)
+
+    with warnings.catch_warnings():
+        warnings.filterwarnings(
+            "error", message=".*ndim > 0 to a scalar.*", category=DeprecationWarning
+        )
+        value = cost.calculate(mol)
+
+    assert pytest.approx(value, abs=0.001) == 30
 
 
 def test_zero_molecule_cost():

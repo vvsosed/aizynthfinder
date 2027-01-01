@@ -131,6 +131,20 @@ by an installation that includes the optional `tf` extra. Prefer `download_publi
 (This applies to the model files only - stock files such as ``zinc_stock.hdf5`` are
 plain pandas HDF5 tables and need no extra.)
 
+Model inference runs on the CPU by default. On a machine with a CUDA-capable GPU,
+swap the runtime to use it instead:
+
+```
+python -m pip uninstall onnxruntime
+python -m pip install onnxruntime-gpu
+```
+
+The two cannot be installed together, since they ship the same `onnxruntime`
+package; `onnxruntime-gpu` includes the CPU provider as well. There are no macOS
+wheels for it, and recent releases cover Python 3.11 and newer only. Set
+`AIZYNTHFINDER_USE_GPU=0` to force CPU execution. See `docs/gpu.rst` for how to
+confirm which device is actually in use.
+
 ### 2. Run a search
 
 The package installs the `aizynthcli` and `aizynthapp` tools
